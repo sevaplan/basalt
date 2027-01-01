@@ -184,8 +184,11 @@ conversation-cache-prefault-mib.flag = {value = "N", type = "count", limit = "mi
 conversation-cache-prefault-mib.help = "--serve: background RAM buffer budget for parking (default {default})"
 conversation-cache-prefault-mib.doc = {type = "MiB", default = "0 (off)", text = "Optional background preparation of host buffers for Qwen4 and Mistral 5 conversation parking. The ready and in-flight buffers share the RAM cache budget when enabled."}
 conversation-cache-slots.flag = {value = "N", type = "count", limit = "i32", default = 4}
-conversation-cache-slots.help = "--serve: at most N parked conversations (default {default})"
+conversation-cache-slots.help = "--serve: at most N ordinary parked conversations (default {default})"
 conversation-cache-slots.doc = {type = "integer", default = "4", text = "Most ordinary parked conversations; idle slots have their own count limit within the same RAM budget."}
+conversation-cache-total-slots.flag = {value = "N", type = "count", limit = "i32", default = 0}
+conversation-cache-total-slots.help = "--serve: cap all RAM parks together, including idle slots (0 = off)"
+conversation-cache-total-slots.doc = {type = "integer", default = "0 (off)", text = "Maximum total histories parked in the engine's RAM cache, counting ordinary and idle-slot parks together. `0` leaves their separate limits unchanged. Live sessions, retained KV buffers, and disk storage do not count."}
 conversation-cache-min-free-mib.flag = {value = "N", type = "count", limit = "mib", default = 2560}
 conversation-cache-min-free-mib.help = "--serve: physical RAM floor when parking (default {default})"
 conversation-cache-min-free-mib.doc = {type = "MiB", default = "2560", text = "Physical RAM kept free when parking."}

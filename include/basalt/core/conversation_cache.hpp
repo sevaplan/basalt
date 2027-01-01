@@ -119,7 +119,7 @@ struct SavedConversation {
     std::vector<ConversationKv> kv; // main layers followed by the draft layer
     uint64_t adapter = 0;   ///< what the state was read with (basalt::adapter::Adapter::id)
     /// an idle batch slot's conversation moved out of VRAM (ConversationCache::put_slot): counted against the global
-    /// budget like every other park, but kept past the budgeted-park count limit while the budget has room
+    /// budget like every other park, but independent of the ordinary-park count limit
     bool from_slot = false;
     bool recycle_segments = false; // an untiered park with an interchangeable fresh-capture layout
     // Value-eviction bookkeeping (the RAM tier only): how many requests took it since it first parked, and the
@@ -160,8 +160,9 @@ public:
         bool live = false;
     };
 
-    ConversationCache(size_t budget, size_t slots, bool value_eviction = false)
-        : budget_(budget), slots_(slots), value_eviction_(value_eviction) {}
+    /// A nonzero total_slots also limits both kinds of park together.
+    ConversationCache(size_t budget, size_t slots, bool value_eviction = false, size_t total_slots = 0)
+        : budget_(budget), slots_(slots), total_slots_(total_slots), value_eviction_(value_eviction) {}
     bool enabled() const { return budget_ != 0 && slots_ != 0; }
     size_t bytes() const { return bytes_ + reuse_.bytes(); }
     std::shared_ptr<std::atomic<size_t>> prefault_counter();
@@ -380,11 +381,14 @@ private:
     void drop_image(SavedConversation& gone, size_t recycle_limit, bool replace_pool = true);
     // Remove an entry's accounting and unlock its ranges on any kind of departure.
     void forget(const SavedConversation& e);
-    // Evict the oldest (LRU) or lowest-value entry of the requested kind; false if none exists.
-    bool evict_oldest(bool from_slot, ConversationDrop cause, size_t recycle_limit = 0);
+    // Enforce the shared count after the byte and per-kind limits have made room for a committed insertion.
+    void make_total_room(size_t recycle_limit = 0);
+    // Evict the oldest (LRU) or lowest-value entry, optionally restricted to one kind; false if none exists.
+    bool evict_oldest(std::optional<bool> from_slot, ConversationDrop cause, size_t recycle_limit = 0);
     /// the value policy's eviction score: expected prefill tokens saved per MiB of RAM kept, damped by idle time
     static double eviction_score(const SavedConversation& e);
-    size_t budget_ = 0, slots_ = 0, bytes_ = 0, evictions_ = 0, dropped_ = 0, superseded_ = 0, freed_ = 0;
+    size_t budget_ = 0, slots_ = 0, total_slots_ = 0;
+    size_t bytes_ = 0, evictions_ = 0, dropped_ = 0, superseded_ = 0, freed_ = 0;
     size_t slot_bytes_ = 0, slot_count_ = 0;
     const HostRangeLock* range_lock_ = nullptr;   // parks K/V out of the OS's reach while it stays parked
     std::function<size_t()> cap_of_;              // the most bytes held locked at once, read at each park

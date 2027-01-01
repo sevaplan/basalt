@@ -288,6 +288,7 @@ free memory when measured and `batch_slots_kept_mib` the amount set aside in the
 | `conversation-cache-page-lock` | entry or engine | `"on"` or `"off"` | on | Page-lock the parked conversation RAM tier. With `"off"` the tier still works and the OS can swap its pages out. |
 | `conversation-cache-prefault-mib` | entry or engine | MiB | 0 (off) | Optional background preparation of host buffers for Qwen4 and Mistral 5 conversation parking. The ready and in-flight buffers share the RAM cache budget when enabled. |
 | `conversation-cache-slots` | entry or engine | integer | 4 | Most ordinary parked conversations; idle slots have their own count limit within the same RAM budget. |
+| `conversation-cache-total-slots` | entry or engine | integer | 0 (off) | Maximum total histories parked in the engine's RAM cache, counting ordinary and idle-slot parks together. `0` leaves their separate limits unchanged. Live sessions, retained KV buffers, and disk storage do not count. |
 | `conversation-cache-min-free-mib` | entry or engine | MiB | 2560 | Physical RAM kept free when parking. |
 | `conversation-cache-min-tokens` | entry or engine | tokens | 0 | Park only conversations of at least this many tokens. |
 | `conversation-idle-seconds` | entry or engine | seconds | 0 (never) | An idle conversation leaves VRAM once it has had no turn for this long: to RAM or the disk tier when one takes it, else it is dropped. Its cells go back to the KV pool and the expert cache. When a running request wants its room, an expired conversation no tier takes is dropped too, where without this setting it stays in VRAM. |
@@ -301,6 +302,11 @@ free memory when measured and `batch_slots_kept_mib` the amount set aside in the
 When `conversation-cache-mib` is enabled, every parked conversation counts toward that RAM budget, including idle slots' own. Idle-slot parks keep their own count limit (up to the larger of `max-running` and `conversation-cache-slots`). Retained K/V is dropped before evicting any park for space, with ordinary parks evicted before idle-slot parks. An image larger than the available RAM budget cannot enter the cache; the disk tier may take it instead. With the RAM tier disabled, idle-slot parks still use the physical RAM admission floor. When a live or idle-slot conversation spills straight to disk (between requests, on sleep, or at exit), `conversation-cache-disk-queue-mib` is the image tier's cap: in `auto`, a supported session writes from the session when the pre-capture estimate or the captured image (including vector capacities) exceeds that cap, including `0`; `image` never streams and skips a save above the queue cap. In `/metrics`, `conversation.parked` and `conversation.bytes` describe the RAM tier, and the `conversation.disk_*` fields describe the disk tier.
 
 In `/metrics`, `conversation.bytes` also includes the retained pageable reuse buffer. In the park log, "of the tier page-locked" reports the current total locked for the whole tier. Linux `Mlocked` and `VmLck` counters measure OS-locked memory and exclude CUDA-registered host buffers such as expert storage.
+
+Set `"conversation-cache-total-slots": 3` and `"conversation-cache-min-tokens": 0` in a model's entry to allow any
+length and keep at most three histories parked in RAM. Set a positive `conversation-cache-mib` budget to enable ordinary
+RAM parking. The byte budget and individual count limits still apply. If the combined limit alone is reached, the
+configured eviction policy selects a history from either kind of park.
 
 ## Vision
 

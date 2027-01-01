@@ -193,7 +193,8 @@ const ConversationKvReuse* ConversationCache::peek_reuse(const void* owner) cons
 
 bool ConversationCache::can_fit(size_t incoming, size_t held) const {
     return enabled() && held <= budget_ && incoming <= budget_ - held &&
-           entries_.size() - slot_count_ < slots_ && prefault_bytes() <= budget_ - held - incoming &&
+           entries_.size() - slot_count_ < slots_ && (total_slots_ == 0 || entries_.size() < total_slots_) &&
+           prefault_bytes() <= budget_ - held - incoming &&
            accounted_bytes() <= budget_ - held - incoming - prefault_bytes();
 }
 
@@ -308,6 +309,7 @@ ConversationCache::LockFigures ConversationCache::insert_slot(SavedConversation&
         if (evict_oldest(true, ConversationDrop::Budget, recycle_limit)) continue;
         break;
     }
+    make_total_room(recycle_limit);
     image.parked_at = image.last_hit = conversation_monotonic_ns();
     entries_.push_back(std::move(image));
     bytes_ += n;
@@ -361,6 +363,7 @@ bool ConversationCache::put(SavedConversation&& image, size_t held) {
 bool ConversationCache::insert_budgeted(SavedConversation&& image, size_t held) {
     const size_t n = image.bytes();
     if (!make_room(n, held)) return false;
+    make_total_room();
     image.from_slot = false;
     image.parked_at = image.last_hit = conversation_monotonic_ns();   // a re-park after take() keeps `hits`
     entries_.push_back(std::move(image));
@@ -445,18 +448,23 @@ void ConversationCache::forget(const SavedConversation& e) {
     if (e.from_slot) { slot_bytes_ -= n; --slot_count_; }
 }
 
-bool ConversationCache::evict_oldest(bool from_slot, ConversationDrop cause, size_t recycle_limit) {
+void ConversationCache::make_total_room(size_t recycle_limit) {
+    while (total_slots_ != 0 && entries_.size() >= total_slots_ &&
+           evict_oldest(std::nullopt, ConversationDrop::Count, recycle_limit)) {}
+}
+
+bool ConversationCache::evict_oldest(std::optional<bool> from_slot, ConversationDrop cause, size_t recycle_limit) {
     size_t pick = entries_.size();
     double best = 0;
     if (value_eviction_) {
         for (size_t i = 0; i < entries_.size(); ++i) {
-            if (entries_[i].from_slot != from_slot) continue;
+            if (from_slot && entries_[i].from_slot != *from_slot) continue;
             const double score = eviction_score(entries_[i]);
             if (pick == entries_.size() || score < best) { pick = i; best = score; }
         }
     } else {
         for (size_t i = 0; i < entries_.size(); ++i) {
-            if (entries_[i].from_slot != from_slot) continue;
+            if (from_slot && entries_[i].from_slot != *from_slot) continue;
             pick = i;
             break;
         }

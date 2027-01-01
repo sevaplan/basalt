@@ -206,6 +206,72 @@ void conversation_cache_slot_cases(const std::vector<int64_t>& a, const std::vec
         check(cache.slot_size() == 2 && cache.bytes() <= one * 2 && cache.evictions() == 2,
               "a slot park over the budget sheds the oldest budgeted park, the slot's kept");
     }
+    {   // a total of three across both kinds: a one-token park is eligible too
+        using Drop = ConversationDrop;
+        constexpr size_t budget = 1 << 20, keep = 4;
+        ConversationCache capped(budget, keep, false, 3);
+        ConversationCache unchanged(budget, keep);
+        ConversationCache zero(budget, keep, false, 0);
+        std::vector<std::pair<int32_t, Drop>> gone;
+        capped.on_drop([&](const SavedConversation& e, Drop cause) { gone.emplace_back(e.live.ids.at(0), cause); });
+        const size_t one = image({1}).bytes();
+        check(capped.put(image({1})) && capped.can_fit(one), "a short ordinary history can park");
+        capped.put_slot(image({2}), keep);
+        check(capped.put(image({3})) && capped.size() == 3 && !capped.can_fit(one),
+              "the combined cap prevents a fourth park without eviction");
+        capped.put_slot(image({4}), keep);
+        check(capped.size() == 3 && capped.slot_size() == 2 && gone == std::vector<std::pair<int32_t, Drop>>{{1, Drop::Count}},
+              "an idle-slot park can evict the oldest ordinary park at the combined cap");
+        check(capped.put(image({5})) && capped.size() == 3 && capped.slot_size() == 1 &&
+                  gone == std::vector<std::pair<int32_t, Drop>>{{1, Drop::Count}, {2, Drop::Count}},
+              "an ordinary park can evict the oldest idle-slot park at the combined cap");
+        check(capped.evictable_bytes() == 3 * one && capped.bytes() == 3 * one && capped.slot_bytes() == one &&
+                  capped.evictions() == 2 && capped.dropped() == 2 && capped.take_freed() == 2 * one,
+              "count evictions keep the total, slot, eviction and freed-byte counters exact");
+        auto loan = capped.take(1);   // idle-slot history 4
+        check(loan.from_slot && capped.put(image({6})) && capped.put_back(std::move(loan), keep) &&
+                  capped.size() == 3 && capped.slot_size() == 1 && capped.evictions() == 3 && capped.bytes() == 3 * one,
+              "returning a borrowed park obeys the combined cap too");
+        for (ConversationCache* cache : {&unchanged, &zero}) {
+            check(cache->put(image({1})), "ordinary insert without a combined cap");
+            cache->put_slot(image({2}), keep);
+            check(cache->put(image({3})), "another ordinary insert without a combined cap");
+            cache->put_slot(image({4}), keep);
+            check(cache->put(image({5})) && cache->size() == 5 && cache->slot_size() == 2 &&
+                      cache->evictions() == 0 && cache->bytes() == 5 * one,
+                  "both the omitted and zero cap preserve the separate count limits");
+        }
+    }
+    {   // byte pressure still prefers evicting ordinary parks; the combined count does not evict a second history
+        using Drop = ConversationDrop;
+        const size_t one = image({1}).bytes();
+        ConversationCache cache(2 * one, 4, false, 2);
+        std::vector<std::pair<int32_t, Drop>> gone;
+        cache.on_drop([&](const SavedConversation& e, Drop cause) { gone.emplace_back(e.live.ids.at(0), cause); });
+        cache.put_slot(image({1}), 4);
+        check(cache.put(image({2})) && cache.put(image({3})) && cache.size() == 2 && cache.slot_size() == 1 &&
+                  cache.bytes() == 2 * one && gone == std::vector<std::pair<int32_t, Drop>>{{2, Drop::Budget}},
+              "the older idle-slot park survives existing byte eviction without a redundant count eviction");
+    }
+    {   // value eviction considers both types of park and can spill the loser instead of dropping it
+        ConversationCache cache(1 << 20, 4, true, 2);
+        cache.set_spill(true);
+        check(cache.put(image({1, 2, 3, 4})), "the long ordinary history parks");
+        cache.note_hit(0);
+        cache.put_slot(image({5}), 4);
+        check(cache.put(image({6})) && cache.size() == 2 && cache.slot_size() == 0,
+              "the lower-value idle-slot history leaves for the combined count");
+        const auto spilled = cache.take_spilled();
+        check(spilled.size() == 1 && spilled[0].live.ids == std::vector<int32_t>{5} &&
+                  cache.evictions() == 1 && cache.dropped() == 0 && cache.take_freed() == 0,
+              "the count eviction is handed to disk, not counted as destroyed or freed");
+    }
+    {   // the cap also applies to idle-slot histories when the ordinary RAM tier is disabled
+        ConversationCache off(0, 4, false, 3);
+        for (int32_t id = 1; id <= 4; ++id) off.put_slot(image({id}), 4);
+        check(!off.enabled() && off.size() == 3 && off.slot_size() == 3 && off.evictions() == 1,
+              "untiered parks obey the combined cap without enabling ordinary RAM parking");
+    }
     {   // each destroyed park names what ran short; a spilled one names nothing
         using Drop = ConversationDrop;
         const size_t one = image({1, 2, 3}).bytes();

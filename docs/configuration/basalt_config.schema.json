@@ -186,6 +186,7 @@
     "conversation-cache-page-lock": {"enum": ["on", "off"], "description": "Page-lock the parked conversation RAM tier. With `\"off\"` the tier still works and the OS can swap its pages out."},
     "conversation-cache-prefault-mib": {"type": ["string", "number"], "description": "Optional background preparation of host buffers for Qwen4 and Mistral 5 conversation parking. The ready and in-flight buffers share the RAM cache budget when enabled."},
     "conversation-cache-slots": {"type": ["string", "number"], "description": "Most ordinary parked conversations; idle slots have their own count limit within the same RAM budget."},
+    "conversation-cache-total-slots": {"type": ["string", "number"], "description": "Maximum total histories parked in the engine's RAM cache, counting ordinary and idle-slot parks together. `0` leaves their separate limits unchanged. Live sessions, retained KV buffers, and disk storage do not count."},
     "conversation-cache-min-free-mib": {"type": ["string", "number"], "description": "Physical RAM kept free when parking."},
     "ram-reserve-mib": {"type": ["string", "number"], "description": "RAM left free for the rest of the system. The expert tiers take what is above it after the engine's own host buffers, and the serving RAM guard holds it. `0` keeps nothing and turns the guard off. [memory floors](../running.md#memory-floors)"},
     "conversation-cache-min-tokens": {"type": ["string", "number"], "description": "Park only conversations of at least this many tokens."},

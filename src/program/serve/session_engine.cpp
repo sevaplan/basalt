@@ -39,7 +39,8 @@ int SessionRuntime::init_before_input() {
         slot_sampling.resize((size_t) o.batch);
     }
     conversations.emplace((size_t) o.conversation_cache_mib << 20, (size_t) o.conversation_cache_slots,
-                          o.conversation_cache_eviction == CommonOptions::ConversationEviction::Value);
+                          o.conversation_cache_eviction == CommonOptions::ConversationEviction::Value,
+                          (size_t) o.conversation_cache_total_slots);
     conversations->on_drop([](const basalt::core::SavedConversation& gone, basalt::core::ConversationDrop cause) {
         basalt::log::info("basalt serve", "conversation cache: dropped a parked conversation of %zu tokens (%.0f MiB): %s",
                           gone.live.ids.size(), (double) gone.bytes() / 1048576.0, basalt::core::conversation_drop_text(cause));

@@ -197,6 +197,7 @@ struct CommonOptions {
     int64_t conversation_cache_mib = model::flag_default::conversation_cache_mib;   // opt-in host RAM for independent conversations
     bool conversation_cache_page_lock = true;
     int conversation_cache_slots = model::flag_default::conversation_cache_slots;
+    int conversation_cache_total_slots = model::flag_default::conversation_cache_total_slots;
     int64_t conversation_cache_min_free_mib = model::flag_default::conversation_cache_min_free_mib;
     /// --serve: park only conversations of at least N tokens (0 = park every one)
     int conversation_cache_min_tokens = model::flag_default::conversation_cache_min_tokens;
