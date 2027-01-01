@@ -13,6 +13,7 @@ static int g_fail = 0;
     } while (0)
 
 using basalt::models::qwen4exp::serve::admission_floor_slots;
+using basalt::models::qwen4exp::serve::expert_cache_floor_slots;
 using basalt::models::qwen4exp::serve::kSplitMinChunk;
 using basalt::models::qwen4exp::serve::prompt_preempt_needed;
 
@@ -32,6 +33,18 @@ int main() {
     // a floor already above the split's stays
     CHECK(admission_floor_slots(900, kSplitFloor, 122872, kLong, 3) == 900);
 
+    // The opt-in floor composes with the existing prompt and quota floors; the single-card admission uses it
+    // both for a long prompt and for a small KV grow during generation.
+    constexpr int64_t kConfigured = 3000;
+    CHECK(expert_cache_floor_slots(kFloor, 0, 0) == kFloor);
+    CHECK(expert_cache_floor_slots(kFloor, 700, 0) == 700);
+    CHECK(expert_cache_floor_slots(kFloor, 700, 256) == 700);
+    CHECK(expert_cache_floor_slots(3200, 700, kConfigured) == 3200);
+    const int64_t configured = expert_cache_floor_slots(kFloor, 700, kConfigured);
+    CHECK(configured == kConfigured);
+    CHECK(admission_floor_slots(configured, 0, kLong, kLong, 2) == kConfigured);
+    CHECK(admission_floor_slots(configured, 0, 256, kLong, 0) == kConfigured);
+
     // Preemptive idle eviction policy for cold prompts (prompt_preempt_needed).
     constexpr int64_t kShort = 512, kMiB = 1LL << 20;
     // Decode window / zero prompt tokens never triggers preemptive eviction.
@@ -48,6 +61,10 @@ int main() {
     CHECK(!prompt_preempt_needed(380000, kShort, kLong, 4354 * kMiB, 200 * kMiB, 4231, 1644, 1644, kFloor, 8192, 8192));
     // Any grow that would breach the admission floor triggers lossless preemptive eviction.
     CHECK(prompt_preempt_needed(128, kShort, kLong, 4354 * kMiB, 200 * kMiB, 4231, 200, 4231, kFloor, 0, 0));
+    // With the floor set, try freeing idle KV for a cut that otherwise would be legal by the prompt floor.
+    CHECK(prompt_preempt_needed(128, kShort, kLong, 2 * kMiB, 0, 4000, 2999, 3000, configured, 0, 0));
+    CHECK(!prompt_preempt_needed(128, kShort, kLong, 2 * kMiB, 0, 4000, 2999, 3000, kFloor, 0, 0));
+    CHECK(!prompt_preempt_needed(128, kShort, kLong, 2 * kMiB, 0, 4000, 3000, 3000, configured, 0, 0));
     // Already fits in free room without chunk degradation => no eviction.
     CHECK(!prompt_preempt_needed(380000, kShort, kLong, 200 * kMiB, 500 * kMiB, 4231, 4231, 4231, kFloor, 31744, 31744));
 

@@ -2,6 +2,7 @@
 // only), on a cache laid out as core::ExpertCache lays its segments: large ones, then granules over the elastic tail.
 // Every count of tokens that fits the room has a cut that frees its pages and leaves the cache its floor, and one token
 // more does not fit: the count a refusal names starts, and the next is refused.
+#include "admission.hpp"
 #include "pool_floor_room.hpp"
 
 #include "basalt/core/kv_floor.hpp"
@@ -108,6 +109,21 @@ int main() {
         const int64_t drifted = pool_floor_cut(t, lack, free_room - 1);
         check(drifted == low - kG && c.slots_after(drifted) < cache_floor, "a byte less free cuts below the cache's floor");
         check(c.shrink(cut) == t.mapped - low && free_room + (t.mapped - low) == lack, "the planned cut frees the lack exactly");
+    }
+    {   // startup's held KV pool can use less of the expert cache when a minimum was configured
+        const FakeCache c(7, 512 * kMiB, 1600);
+        const CacheTail t = c.tail();
+        const int64_t off = expert_cache_floor_slots(314, 0, 0);
+        const int64_t on = expert_cache_floor_slots(314, 0, 3000);
+        const int64_t low = lowest_cut(t, on);
+        const int64_t next = t.start_below(low);
+        check(t.slots_after(low) >= 3000 && t.slots_after(next) < 3000, "the cut stops at the configured minimum");
+        check(cache_cut_at_or_before(low, t.start_below) == low && cache_cut_at_or_before(low - 1, t.start_below) == next,
+              "graph and KV room estimates do not count partial segments at the floor");
+        check(pool_floor_room(0, 0, t, low) < pool_floor_room(0, 0, t, lowest_cut(t, off)),
+              "the configured minimum lowers the budget for the startup KV floor");
+        check(pool_floor_cut(t, t.mapped - low, 0) == low && pool_floor_cut(t, t.mapped - low + 1, 0) == next,
+              "one byte more would require breaching the expert floor");
     }
     // a floor's count against the room, as the engine sizes it: for free memory from short to ample and caches whose floor
     // falls in the tail or before it, the count the refusal names has a cut that leaves the floor's slots and frees its pages,

@@ -553,6 +553,9 @@ int cache_size(Context& context) {
         sized_slots.assign(profile_blobs.begin(), profile_blobs.begin() + n_sized);
         o.expert_cache = (int) sized_slots.size();
     }
+    if (o.min_gpu_experts > 0 && o.expert_cache < o.min_gpu_experts)
+        return fatal_start_error("--min-gpu-experts " + std::to_string(o.min_gpu_experts) +
+                                 " cannot be met: the startup expert cache has room for " + std::to_string(o.expert_cache) + " slots");
     // --vram-elastic: the cache in physical segments (the VRAM command resizes it between requests).  One GPU, serve
     // mode: anything else keeps the one cudaMalloc, said once.
     if (o.vram_elastic) {
@@ -577,6 +580,10 @@ int cache_size(Context& context) {
     if (o.expert_cache > 0) {
         // keep the first `keep_bytes` of the cache (the profile's hottest experts first); false when nothing is left
         auto shrink_to = [&](int64_t keep_bytes) -> bool {
+            if (o.min_gpu_experts > 0) {
+                if (o.expert_cache <= o.min_gpu_experts) return false;
+                keep_bytes = std::max<int64_t>(keep_bytes, bytes_for_slot_count(sized_slots, o.min_gpu_experts, cache_slot_bytes));
+            }
             if (keep_bytes <= 0) { o.expert_cache = 0; sized_slots.clear(); return false; }
             if (!sized_slots.empty()) {
                 int64_t used = 0;
@@ -622,6 +629,8 @@ int cache_size(Context& context) {
                                  commit, o.expert_cache);
                     continue;
                 }
+                if (o.min_gpu_experts > 0 && o.expert_cache == o.min_gpu_experts)
+                    return fatal_start_error("--min-gpu-experts " + std::to_string(o.min_gpu_experts) + ": " + err);
                 return fatal_start_error(err);
             }
             if (!auto_cache || attempt - failed >= 6) break;
@@ -655,12 +664,23 @@ int cache_size(Context& context) {
             xcache.close();
             cudaDeviceSynchronize();
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
-            if (!shrink_to(keep_bytes)) break;
+            if (!shrink_to(keep_bytes)) {
+                if (o.min_gpu_experts > 0)
+                    return fatal_start_error("--min-gpu-experts " + std::to_string(o.min_gpu_experts) +
+                                             " leaves too little VRAM free for the reserve");
+                break;
+            }
         }
         if (failed > 0 && o.expert_cache > 0)
             basalt::log::warn("basalt generate", "expert cache: %d slots (%.2f GiB) after %d smaller tries - a bigger "
                                  "page file lets it use more of the free VRAM",
                          o.expert_cache, (double) xcache.bytes() / 1073741824.0, failed);
+    }
+    if (o.min_gpu_experts > 0) {
+        if (xcache.slots() < o.min_gpu_experts)
+            return fatal_start_error("--min-gpu-experts " + std::to_string(o.min_gpu_experts) +
+                                     " cannot be met: only " + std::to_string(xcache.slots()) + " expert slots mapped");
+        basalt::log::info("basalt generate", "expert cache: keeping at least %d backed slots (--min-gpu-experts)", o.min_gpu_experts);
     }
     // the slots wholly or partly under the KV's part of the elastic tail: the ones a full context takes back (the rest
     // of the tail pays for the reserve and headroom only when VRAM is short, so its experts are planned as held)

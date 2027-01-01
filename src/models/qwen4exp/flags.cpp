@@ -55,6 +55,7 @@ bool apply_flag(const model::FlagRow& row, const model::FlagValue& value, model:
         o.prefill_chunk = o.prefill_auto ? o.prefill_auto_max : n.number;
         break;
     }
+    case Flag::min_gpu_experts: o.min_gpu_experts = (int) value.number; break;
     case Flag::vram_elastic: o.vram_elastic = true; break;
     case Flag::vram_segment_mib: o.vram_segment_mib = value.number; break;
     case Flag::prefill_until: o.prefill_until = value.number; break;
@@ -124,6 +125,17 @@ const model::KvFormats& kv_formats() {
 }
 
 std::optional<int> finish_flags(Options& o) {
+    if (o.min_gpu_experts > 0) {
+        // The serving wrapper also checks entry flags using --gpu-plan without --serve.
+        if ((!o.serve && !o.gpu_plan) || o.diag_batch_check) {
+            basalt::log::error("basalt generate", "--min-gpu-experts requires single-GPU serving");
+            return 2;
+        }
+        if (o.expert_cache > 0 && o.expert_cache < o.min_gpu_experts) {
+            basalt::log::error("basalt generate", "--min-gpu-experts %d exceeds --expert-cache %d", o.min_gpu_experts, o.expert_cache);
+            return 2;
+        }
+    }
     if (const auto code = model::check_kv(kv_formats(), o.kv, "basalt generate")) return code;
     if (o.kv.empty()) o.kv = model::kv_default(kv_formats());
     if (o.diag_gpu_check) {

@@ -508,9 +508,7 @@ int Engine::slot_kv_fits_after(int b, int64_t positions, int freed_b) {
                 // Drafter rings allocate via graph_room_side: driver VRAM only (never KV floor pages) and no cache
                 // eviction while resident peers remain.
                 const int64_t base_vram = read_kv_vram_room(0, (int64_t) o.vram_reserve_mib << 20);
-                const int64_t cache_spare = (int64_t) gran * basalt::program::kv_cache_spare_granules(
-                    sd.cache->mapped_bytes(), (int64_t) gran, std::min<int64_t>(base_floor, sd.cache->full_slots()),
-                    [&](int64_t keep) { return sd.cache->slots_after_shrink(keep); });
+                const int64_t cache_spare = kv_cache_spare_bytes(sd, base_floor);
                 const int res_now = resident_peers_side(sd, u);
                 const int res_after = res_now > 0 ? std::max(0, res_now - freed_peer) : 0;
                 const uint64_t ring_now = (uint64_t) std::max<int64_t>(0, base_vram + (res_now == 0 ? cache_spare : 0));

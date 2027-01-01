@@ -29,6 +29,8 @@ namespace basalt::models::qwen4exp {
 
 int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     using namespace basalt::models::qwen4exp::generate;
+    if (o.min_gpu_experts > 0 && o.gpus.mode != basalt::program::GpuMode::One)
+        return fatal_start_error("--min-gpu-experts requires single-GPU serving");
     Context context;
     std::string& ppl_base = o.ppl_base;
     std::string& ppl_out = o.ppl_out;
@@ -58,6 +60,11 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
                 return fatal_start_error(o.model + ": " + e.what());
             }
             dense_pack = gm.dense();
+            if (o.min_gpu_experts > 0 && dense_pack)
+                return fatal_start_error("--min-gpu-experts requires a pack with routed experts");
+            if (o.min_gpu_experts > gm.n_layers * gm.n_expert)
+                return fatal_start_error("--min-gpu-experts " + std::to_string(o.min_gpu_experts) + " exceeds the pack's " +
+                                         std::to_string(gm.n_layers * gm.n_expert) + " routed experts");
             a3b_pack = shape_of(gm) == kA3bShape;
             // --draft-vocab FILE: read and checked once, whether or not a drafter runs; the drafters read these bytes
             // where they would read the pack's mtp/draft_vocab section

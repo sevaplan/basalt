@@ -142,7 +142,7 @@ int64_t loan_cut(const Options& o, const core::ModelGeometry& g, int64_t want, i
                                                ? slots
                                                : std::min<int64_t>(slots, generate::slots_within_budget(blobs, kept - past, slot));
                                 }};
-    return serve::lowest_cut(tail, floor);
+    return serve::lowest_cut(tail, std::max<int64_t>(floor, o.min_gpu_experts));
 }
 
 uint64_t tensor_bytes(const core::Json* tensors, const std::string& name) {
@@ -516,6 +516,10 @@ void read_pack(const model::MemoryAsk& ask, const Options& o, bool split, PlanPa
 void plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& p) {
     const Options& raw_o = static_cast<const Options&>(*ask.o);
     const size_t n_cards = ask.cards.size();
+    if (raw_o.min_gpu_experts > 0 && (n_cards != 1 || raw_o.gpus.mode != program::GpuMode::One)) {
+        p.reason = "--min-gpu-experts requires single-GPU serving";
+        return;
+    }
     const bool peer = n_cards > 1 && raw_o.gpus.mode == program::GpuMode::Peer;
     const bool split = n_cards > 1 && raw_o.gpus.mode == program::GpuMode::Split;
     const bool tensor = raw_o.gpus.mode == program::GpuMode::Tensor && !raw_o.gpu_plan;   // the start's plan only
@@ -830,6 +834,9 @@ void plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& p) {
             c.experts_full = std::clamp<int64_t>(left, 0, c.experts);
             c.expert_bytes = (uint64_t) c.experts * slot;
         }
+        if (p.why.empty() && o.min_gpu_experts > 0 && c.experts < o.min_gpu_experts)
+            p.why = "--min-gpu-experts " + std::to_string(o.min_gpu_experts) + ": the plan leaves room for " +
+                    std::to_string(c.experts) + " startup expert slots";
         p.cards.push_back(c);
         on_gpus_full = c.experts_full;
         if (peer && p.why.empty()) {   // peers can take the rest of the ranking, then copies unless exclusive

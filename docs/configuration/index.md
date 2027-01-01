@@ -204,11 +204,19 @@ namespace, supply its `namespace` alongside its `name`. The server offers only t
 | `ple-row-cache` | entry or engine | rows | 1048576 (`0` = off) | Qwen4-35B-A3B and DeepSeek V4.1. Bounded cache of fetched n-gram rows with `--ple-io direct`. Row size depends on the pack. The index uses 8 bytes per slot up front; row data is allocated as the cache fills. `--ple-io ram` loads the table instead. |
 | `ple-inflight` | entry or engine | integer, at least 1 | 256 | Qwen4-35B-A3B. Outstanding SSD reads of the n-gram table with `ple-io direct`. |
 | `expert-cache` | entry or engine | `auto` or a count | `auto` | Expert blobs kept in VRAM. `auto` takes what fits after weights, session and reserve. A count is honoured exactly or the start is refused with a one-line message (what fits, the free VRAM, the reserve); it is never trimmed. |
+| `min-gpu-experts` | entry or engine | slot count | 0 (off) | Single-GPU serving of `qwen4exp` packs with routed experts only. Refuse startup if the cache cannot hold this many GPU expert slots. KV (including a held `kv-pool`) and graph room may only reclaim slots above this floor. Temporary prompt or vision loans can still use these slots and give them back. This can lower the usable context or concurrency. |
 | `ram-reserve-mib` | entry or engine | MiB | 2048 | RAM left free for the rest of the system. The expert tiers take what is above it after the engine's own host buffers, and the serving RAM guard holds it. `0` keeps nothing and turns the guard off. [memory floors](../running.md#memory-floors) |
 | `adapt-every` | entry or engine | windows | 1 on a server, 4 with `gpu-mode split` (`0` = off) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. An adaptive round every N windows. [adaptive](adaptive.md) |
 | `adapt-swaps` | entry or engine | integer | 96 (`0` = off) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Most experts one round swaps into the main GPU. [adaptive](adaptive.md) |
 | `peer-adapt-swaps` | entry or engine | integer | `adapt-swaps` | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Most experts one round swaps into the peer card. |
 | `adapt-decay` | entry or engine | number | 0.85 (0.7 with `gpu-mode split`) | Qwen3.8-Flash-Next and Qwen4-35B-A3B. Factor applied to routing counts after each round. [adaptive](adaptive.md) |
+
+For example, set `"min-gpu-experts": 3000` on the Qwen model's entry, or pass `--min-gpu-experts 3000` to
+`basalt serve` for that model. This is a floor on the mapped expert-cache capacity, not on which experts are resident,
+the number of GPU hits, or the number of available expert slots while a prompt or image borrows cache space. A request
+that exceeds the room above the floor uses the normal KV-pool wait or refusal path. A manual VRAM reclaim that would
+breach the floor is refused; idle sleep's cache shrink also keeps it. Use the running engine's elastic KV ceiling to
+see the effective cell budget, rather than assuming the configured maximum context is always reachable.
 
 ## Prompt processing
 

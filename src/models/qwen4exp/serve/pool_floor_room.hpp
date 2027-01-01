@@ -52,6 +52,12 @@ struct CacheTail {
     std::function<int64_t(int64_t)> start_below, slots_after;
 };
 
+/// A cut inside a segment would retain it. Snap down when the cut must free at least its requested bytes.
+template <class StartBelow>
+inline int64_t cache_cut_at_or_before(int64_t keep, const StartBelow& start_below) {
+    return keep > 0 ? std::max<int64_t>(0, start_below(keep + 1)) : 0;
+}
+
 /// The lowest start of a mapped segment a shrink may cut at with `floor` slots left; `mapped` when no segment may go.
 inline int64_t lowest_cut(const CacheTail& c, int64_t floor) {
     int64_t cut = c.mapped;

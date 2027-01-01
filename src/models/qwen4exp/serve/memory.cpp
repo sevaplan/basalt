@@ -162,6 +162,16 @@ bool Engine::vram_command(const std::string& cmd, std::string& e, bool for_sleep
             keep = floor_b;
             note = " (the cache keeps its smallest size: the prompt path's buffers)";
         }
+        if (o.min_gpu_experts > 0 && xcache.slots_after_shrink(keep) < o.min_gpu_experts) {
+            if (!for_sleep) {
+                e = "VRAM: the requested reserve would take the expert cache below --min-gpu-experts " +
+                    std::to_string(o.min_gpu_experts) + " (nothing changed)";
+                return false;
+            }
+            // Sleep asks to reclaim as much as possible, not for a specific reserve.
+            keep = xcache.bytes_of(o.min_gpu_experts) + (int64_t) basalt::core::ExpertCache::kReadPast;
+            note = " (keeping --min-gpu-experts " + std::to_string(o.min_gpu_experts) + ")";
+        }
         if (!home_given_up(xcache.slots_after_shrink(keep), e)) { e = "VRAM: " + e + " (nothing changed)"; return false; }
         // the homes are committed by now: whatever the shrink left or took is followed from the cache itself
         const bool shrunk = xcache.shrink(keep, e);

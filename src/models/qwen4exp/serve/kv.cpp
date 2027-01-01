@@ -5,6 +5,7 @@
 #include "../load/split_budget.hpp"
 #include "admission.hpp"
 #include "engine.hpp"
+#include "pool_floor_room.hpp"
 #include "regrow_refill.hpp"
 
 #include <optional>
@@ -127,8 +128,8 @@ int64_t Engine::cache_floor_slots_side(const KvSide& sd) {
     }
     // The victim quota's reserved slots (CUDA0's cache only) must survive reclaim: regrow restores only
     // RAM-backed experts, so shrinking past them would lose the reserve the quota exists to keep.
-    if (sd.cache == &xcache && src.complement_ready()) floor = std::max(floor, src.quota_floor_slots());
-    return floor;
+    if (sd.cache != &xcache) return floor;
+    return expert_cache_floor_slots(floor, src.complement_ready() ? src.quota_floor_slots() : 0, o.min_gpu_experts);
 }
 
 // The elastic KV's sides.  Side 0 is CUDA0's cache over the layers before the first stage (no device switch: the callers
@@ -145,6 +146,18 @@ Engine::KvSide Engine::kv_side(int k) {
     return KvSide{&st.cache, st.dev, st.lb, st.le, &stage_evicted[(size_t) (k - 1)], k};
 }
 
+int64_t Engine::kv_cache_spare_bytes(const KvSide& sd, int64_t floor_slots) const {
+    const auto& xc = *sd.cache;
+    const int64_t gran = (int64_t) std::max<uint64_t>(basalt::core::vmm::granularity(), 1);
+    if (o.min_gpu_experts == 0) floor_slots = std::min(floor_slots, xc.full_slots());
+    const auto start_below = [&](int64_t pos) { return xc.seg_start_below(pos); };
+    return gran * basalt::program::kv_cache_spare_granules(xc.mapped_bytes(), gran, floor_slots, [&](int64_t keep) {
+        // Room forecasts for the configured floor must count only segments a cut can really release.
+        if (o.min_gpu_experts > 0) keep = cache_cut_at_or_before(keep, start_below);
+        return xc.slots_after_shrink(keep);
+    });
+}
+
 // The elastic KV's ceiling: the cells all sessions can back together before the expert cache would go below its
 // floor - what they back now, plus what the free VRAM above the reserve and the window graphs' headroom and the
 // cache's tail down to the floor pay for (kv_fit's test; past it a request is refused) - and the VRAM backing them
@@ -155,13 +168,8 @@ int64_t Engine::kv_spare_bytes(const KvSide& sd, int64_t floor_slots) {
     // signed, as kv_fit reads it: VRAM short of the reserve and the headroom comes back out of the cache's tail before
     // the tail pays for any cell
     int64_t spare = read_kv_vram_room(sd.idx, ((int64_t) o.vram_reserve_mib << 20) + pool_headroom());
-    if (sd.cache->segmented()) {
-        const int64_t gran = (int64_t) std::max<uint64_t>(basalt::core::vmm::granularity(), 1);
-        const int64_t floor = floor_slots >= 0 ? floor_slots : cache_floor_slots_side(sd);
-        spare += gran * basalt::program::kv_cache_spare_granules(
-                            sd.cache->mapped_bytes(), gran, std::min<int64_t>(floor, sd.cache->full_slots()),
-                            [&](int64_t keep) { return sd.cache->slots_after_shrink(keep); });
-    }
+    if (sd.cache->segmented())
+        spare += kv_cache_spare_bytes(sd, floor_slots >= 0 ? floor_slots : cache_floor_slots_side(sd));
     return std::max<int64_t>(0, spare) + pool_floor_free(sd.idx);   // (a held KV floor's free pages back cells too)
 }
 
@@ -631,7 +639,7 @@ bool Engine::kv_fit_side(const KvSide& sd, basalt::core::SessionState& s, int64_
                               "elastic KV: %s grows +%lld MiB past %lld MiB free beside %d other slots' cells; "
                               "taking the cache's tail toward its %lld-slot floor",
                               who_s.c_str(), (long long) (add >> 20), (long long) std::max<int64_t>(0, room) >> 20,
-                              others, (long long) cache_floor_slots());
+                              others, (long long) (o.min_gpu_experts > 0 ? cache_floor_slots_side(sd) : cache_floor_slots()));
         }
     }
 
@@ -654,6 +662,7 @@ bool Engine::kv_fit_side(const KvSide& sd, basalt::core::SessionState& s, int64_
             kv_short = true;
             e = "elastic KV: +" + std::to_string(add >> 20) + " MiB of KV and state would pass the VRAM the pool may use" + card + " (" +
                 std::to_string(left_now >> 20) + " MiB left above the reserve and the window graphs' room)";
+            if (o.min_gpu_experts > 0) e += " with --min-gpu-experts " + std::to_string(o.min_gpu_experts);
             return false;
         };
         if (add <= std::max<int64_t>(0, room) && !driver_oom) {
@@ -714,12 +723,15 @@ bool Engine::kv_fit_side(const KvSide& sd, basalt::core::SessionState& s, int64_
                     std::to_string(fresh(want) >> 20) +
                     " MiB) would take the expert cache below the " + std::to_string(floor) +
                     (floor > cache_floor_slots_side(sd) ? " slots a read needs beside the other slots to keep the layer split ("
-                                                        : " slots the next prompt chunk needs (") + std::to_string(xc.slots()) + " now, " +
+                        : o.min_gpu_experts > 0 ? " slot floor with --min-gpu-experts " + std::to_string(o.min_gpu_experts) + " ("
+                                               : " slots the next prompt chunk needs (") + std::to_string(xc.slots()) + " now, " +
                     std::to_string(room >> 20) + " MiB free above the reserve)";
                 return false;
             }
             cells = best;
             add = fresh(cells);
+            // The smaller grow may fit without evicting anything. Retry it before asking a cache at its floor for a segment.
+            if (o.min_gpu_experts > 0 && !driver_oom && in_room(add)) continue;
         }
         // whole tail segments: everything from the first one at or past `keep` goes
         int64_t keep = keep_for(add);
@@ -871,11 +883,13 @@ bool Engine::graph_room_side(const KvSide& sd, uint64_t bytes, std::string& e, c
         // shrink() keeps every segment with start < keep: snap down to a mapped segment start so a cut
         // inside a multi-granule segment (--vram-elastic or head segment) still releases at least `add - room`.
         const int64_t raw_keep = std::max<int64_t>(0, (xc.mapped_bytes() - (add - room)) / gran * gran);
-        const int64_t snapped = raw_keep > 0 ? xc.seg_start_below(raw_keep + 1) : 0;
-        keep = snapped >= 0 ? snapped : 0;
+        keep = cache_cut_at_or_before(raw_keep, [&](int64_t pos) { return xc.seg_start_below(pos); });
     }
-    if (xc.slots_after_shrink(keep) < cache_floor_slots_side(sd)) {
-        e = std::string(what) + " would take the expert cache" + card + " below the slots the next prompt chunk needs";
+    const int64_t floor = cache_floor_slots_side(sd);
+    if (xc.slots_after_shrink(keep) < floor) {
+        e = std::string(what) + " would take the expert cache" + card +
+            (o.min_gpu_experts > 0 ? " below its " + std::to_string(floor) + "-slot floor with --min-gpu-experts " +
+                                    std::to_string(o.min_gpu_experts) : " below the slots the next prompt chunk needs");
         kv_short = true;
         return false;
     }

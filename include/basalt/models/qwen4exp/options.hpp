@@ -67,6 +67,7 @@ struct Options : CommonOptions {
     /// `VRAM <reserve_mib>` command can give part of it back to other programs and take it again.  Off: one cudaMalloc.
     bool vram_elastic = false;
     int64_t vram_segment_mib = model::flag_default::vram_segment_mib;
+    int min_gpu_experts = model::flag_default::min_gpu_experts;   // persistent expert-cache slots, not a loan limit
     /// Batched prompt processing in chunks of this many tokens (0 = the token path).
     int64_t prefill_chunk = 0;
     /// `--prefill auto`: the largest chunk (up to 8192) whose buffers the expert cache can lend.  Every expert a chunk

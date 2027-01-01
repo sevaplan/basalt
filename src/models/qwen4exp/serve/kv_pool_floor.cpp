@@ -81,7 +81,10 @@ bool Engine::hold_pool_floor(std::string& e) {
         rooms.push_back(room);
     }
     e = basalt::core::kv_floor_refusal(o.kv_floor, cards);
-    if (!e.empty()) return false;
+    if (!e.empty()) {
+        if (o.min_gpu_experts > 0) e += " (keeping --min-gpu-experts " + std::to_string(o.min_gpu_experts) + ")";
+        return false;
+    }
     for (int k = 0; k <= (int) stages.size(); ++k) {
         const KvSide sd = kv_side(k);
         const basalt::core::OnDevice on(sd.dev);

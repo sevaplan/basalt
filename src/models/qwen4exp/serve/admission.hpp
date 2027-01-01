@@ -14,6 +14,11 @@ namespace basalt::models::qwen4exp::serve {
 /// The smallest chunk the prompt split reads across the cards: a part whose chunk is below it is read on CUDA0 alone.
 constexpr int64_t kSplitMinChunk = 4096;
 
+/// Persistent reclaim must preserve the prompt buffers, victim quota, and the optional user minimum.
+inline int64_t expert_cache_floor_slots(int64_t prompt_floor, int64_t quota_floor, int64_t configured_floor) {
+    return std::max({prompt_floor, quota_floor, configured_floor});
+}
+
 /// The slots the cache keeps for a fit that backs `new_cells` more cells of KV beside `peers` other slots that hold cells.
 /// `floor`: the cache's floor for any prompt; `split_floor`: the slots of a chunk of kSplitMinChunk (0 without a layer
 /// split); `read_cells`: the new cells from which the fit is a read's (a window's grow backs a few more than its slot holds).

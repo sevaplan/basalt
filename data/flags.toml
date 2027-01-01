@@ -353,6 +353,9 @@ expert-profile-save-every.doc = {type = "minutes", default = "10 (`0` = on exit 
 expert-cache.flag = {value = "N|auto", type = "custom", default = 0}
 expert-cache.help = "keep N expert blobs resident in VRAM and compute their rows on the\nGPU.  Default auto with an expert profile.  auto = as many as fit in the VRAM\nleft after the weights, the session and --vram-reserve-mib"
 expert-cache.doc = {type = "`auto` or a count", default = "`auto`", text = "Expert blobs kept in VRAM. `auto` takes what fits after weights, session and reserve. A count is honoured exactly or the start is refused with a one-line message (what fits, the free VRAM, the reserve); it is never trimmed."}
+min-gpu-experts.flag = {value = "N", type = "count", limit = "i32", default = 0, models = ["qwen4exp"]}
+min-gpu-experts.help = "single-GPU qwen4exp --serve: keep at least N expert slots backed across\nKV and graph growth (0 = off). Prompt and vision loans can still use them."
+min-gpu-experts.doc = {type = "slot count", default = "0 (off)", text = "Single-GPU serving of `qwen4exp` packs with routed experts only. Refuse startup if the cache cannot hold this many GPU expert slots. KV (including a held `kv-pool`) and graph room may only reclaim slots above this floor. Temporary prompt or vision loans can still use these slots and give them back. This can lower the usable context or concurrency."}
 vram-reserve-mib.flag = {value = "N", type = "int", default = 0, label = "reserve"}
 vram-reserve-mib.help = [
   {usage = "--vram-reserve-mib N", text = "VRAM left free on the primary GPU for graphs, scratch and the head when\n--expert-cache auto sizes the tier. The value given is kept on every model (0\nincluded); unset, each model leaves its own spare. A model\nraises a value below the floor it needs (128 MiB; 256 on Windows and WSL2)\nand the start log says so", pad = 2},
